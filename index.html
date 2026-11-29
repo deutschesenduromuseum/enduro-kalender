@@ -112,8 +112,10 @@ body{background:#fdf6ee;color:#3d1f00;font-family:'Nunito',sans-serif;min-height
 .add-row button{padding:9px 14px;background:linear-gradient(135deg,#e07b39,#c0392b);border:none;border-radius:9px;color:#fff;font-weight:800;font-size:18px;cursor:pointer}
 
 /* SYNC BAR */
-.sbar{display:flex;align-items:center;gap:6px;font-size:11px;color:rgba(100,55,10,.5);margin-bottom:10px}
-.sdot{width:7px;height:7px;border-radius:50%;background:#2e7d52;flex-shrink:0}
+.sbar{display:flex;align-items:center;gap:6px;font-size:11px;color:rgba(100,55,10,.6);margin-bottom:10px}
+.sdot{width:8px;height:8px;border-radius:50%;background:#2e7d52;flex-shrink:0}
+.sdot.err{background:#c0392b}
+.sdot.wait{background:#e07b39}
 
 /* BDAY */
 .bk-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-top:8px}
@@ -185,27 +187,27 @@ body{background:#fdf6ee;color:#3d1f00;font-family:'Nunito',sans-serif;min-height
 // ─── KONSTANTEN ───────────────────────────────────
 const MONATE=['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
 const MONATE_K=['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
-const WOCHENTAGE=['Mo','Di','Mi','Do','Fr','Sa','So'];
 const FARBEN=['#c0392b','#e07b39','#2e7d52','#1d6fa4','#7b2d8b','#b5721a','#2c6e6e','#8b4513','#4a5568','#c2185b'];
 const PIN='09405';
 const ADMIN_PW='museum2024';
+
+// HIER BEI BEDARF NEUE JSONBIN-DATEN EINTRAGEN:
 const BIN_ID='69e3a735856a68218949ebf2';
 const API_KEY='$2a$10$de41ugq7EutRChiTkZy4oeXF4277osh.7O44kb.a/AqwqeAXw51Ii';
 
 // ─── STATE ────────────────────────────────────────
-var _letzteAenderung=0;
 var S={
   tab:'kal',
   jahr:new Date().getFullYear(), monat:new Date().getMonth(),
   bjahr:new Date().getFullYear(), bmonat:new Date().getMonth(),
-  // events: [{id,titel,datum,von,bis,beschreibung}]
   events:[],
-  // eintraege: {'YYYY-MM-DD': [{name,color,von,bis,evId}]}
   eintraege:{},
   members:[],
   birthdays:[],
   isAdmin:false,
-  lastSync:null
+  lastSync:null,
+  syncStatus:'wait', // 'ok', 'err', 'wait'
+  syncMsg:'Verbinde…'
 };
 
 // Lade lokale Daten
@@ -227,30 +229,58 @@ function lokal(){
 
 // ─── CLOUD SYNC ───────────────────────────────────
 async function hoch(){
-  _letzteAenderung=Date.now();
+  S.syncStatus='wait';
+  S.syncMsg='Speichere in Cloud…';
+  zeige();
   try{
-    await fetch('https://api.jsonbin.io/v3/b/'+BIN_ID,{
+    var r=await fetch('https://api.jsonbin.io/v3/b/'+BIN_ID,{
       method:'PUT',
       headers:{'Content-Type':'application/json','X-Master-Key':API_KEY},
       body:JSON.stringify({events:S.events,eintraege:S.eintraege,members:S.members,birthdays:S.birthdays})
     });
+    if(!r.ok){
+      S.syncStatus='err';
+      S.syncMsg='Cloud-Fehler ('+r.status+') – nur lokal gespeichert';
+      zeige();
+      return;
+    }
     S.lastSync=new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
-  }catch(e){console.log('Sync hoch:',e);}
+    S.syncStatus='ok';
+    S.syncMsg='Synchronisiert ('+S.lastSync+')';
+  }catch(e){
+    S.syncStatus='err';
+    S.syncMsg='Keine Cloud-Verbindung – nur lokal';
+  }
+  zeige();
 }
 
 async function runter(){
+  S.syncStatus='wait';
+  S.syncMsg='Lade aus Cloud…';
+  zeige();
   try{
     var r=await fetch('https://api.jsonbin.io/v3/b/'+BIN_ID+'/latest',{headers:{'X-Master-Key':API_KEY}});
-    if(!r.ok)return;
+    if(!r.ok){
+      S.syncStatus='err';
+      S.syncMsg='Abruf-Fehler ('+r.status+') – Limit/Key prüfen';
+      zeige();
+      return;
+    }
     var j=await r.json();
-    var d=j.record;
+    var d=j.record||{};
     if(d.events) S.events=d.events;
     if(d.eintraege) S.eintraege=d.eintraege;
     if(d.members) S.members=d.members;
     if(d.birthdays) S.birthdays=d.birthdays;
     S.lastSync=new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+    S.syncStatus='ok';
+    S.syncMsg='Synchronisiert ('+S.lastSync+')';
     lokal();
-  }catch(e){console.log('Sync runter:',e);}
+  }catch(e){
+    S.syncStatus='err';
+    S.syncMsg='Offline – zeige lokalen Stand';
+  }
+  zeige();
 }
 
 // ─── HILFSFUNKTIONEN ──────────────────────────────
@@ -288,7 +318,7 @@ function PT(d){
       document.getElementById('pin').style.display='none';
       document.getElementById('wrap').style.display='block';
       zeige();
-      runter().then(function(){zeige();});
+      runter();
     } else {
       for(var i=0;i<5;i++){var d2=document.getElementById('dot'+i);if(d2)d2.className='pin-dot err';}
       document.getElementById('pin-err').textContent='Falscher PIN';
@@ -306,7 +336,7 @@ function PD(){if(_p.length>0){_p=_p.slice(0,-1);_upd();}}
     document.getElementById('pin').style.display='none';
     document.getElementById('wrap').style.display='block';
     zeige();
-    runter().then(function(){zeige();});
+    runter();
   }
 })();
 
@@ -322,7 +352,6 @@ function closeModal(){
 
 // ─── RENDER ───────────────────────────────────────
 function zeige(){
-  // Tabs
   var tabs=['kal','geb','team'];
   var labels=['📅 Kalender','🎂 Geburtstage','👥 Team'];
   var th='';
@@ -331,7 +360,6 @@ function zeige(){
   }
   document.getElementById('tabs').innerHTML=th;
 
-  // Content
   var c='';
   if(S.tab==='kal') c=zeigeKal();
   else if(S.tab==='geb') c=zeigeGeb();
@@ -352,7 +380,6 @@ function zeigeKal(){
     var cls='cal-cell'+(istH(y,m,dd)?' tod':'')+(evts.length?' hev':'')+(sh.length?' hsh':'');
     var inner='<span class="day-n">'+dd+'</span>';
     for(var e=0;e<evts.length&&e<2;e++) inner+='<div class="ev-lbl">📌 '+evts[e].titel+'</div>';
-    // Zeige einzigartige Namen
     var namen=[];
     for(var s=0;s<sh.length;s++){if(namen.indexOf(sh[s].name)<0)namen.push(sh[s].name);}
     for(var n=0;n<namen.length&&n<2;n++){
@@ -363,9 +390,10 @@ function zeigeKal(){
   }
 
   // Sync status
-  var sb='<div class="sbar"><div class="sdot"></div><span>'+
-    (S.lastSync?'Stand: '+S.lastSync:'Lokal')+'</span>'+
-    '<span style="margin-left:auto;cursor:pointer;color:#e07b39;font-weight:700" onclick="syncNeu()">↻</span></div>';
+  var dotCls='sdot'+(S.syncStatus==='err'?' err':(S.syncStatus==='wait'?' wait':''));
+  var sb='<div class="sbar"><div class="'+dotCls+'"></div><span style="'+(S.syncStatus==='err'?'color:#c0392b;font-weight:700':'')+'">'+
+    S.syncMsg+'</span>'+
+    '<span style="margin-left:auto;cursor:pointer;color:#e07b39;font-weight:800;padding:2px 6px" onclick="syncNeu()">↻ Aktualisieren</span></div>';
 
   // Admin button
   var ab=S.isAdmin
@@ -432,7 +460,6 @@ function tagOeffnen(key){
   var html='<div class="sh-title">'+wtn+', '+d+'. '+MONATE[m-1]+' '+y+'</div>';
   html+='<div class="sh-sub">'+(evts.length?evts.length+' Veranstaltung'+(evts.length>1?'en':''):'Normaler Tag')+'</div>';
 
-  // Veranstaltungen
   for(var i=0;i<evts.length;i++){
     var ev=evts[i];
     var evSh=sh.filter(function(x){return x.evId===ev.id;});
@@ -442,7 +469,6 @@ function tagOeffnen(key){
     if(ev.beschreibung) html+='<div style="font-size:12px;color:rgba(100,55,10,.5);margin-bottom:12px;line-height:1.5">'+ev.beschreibung+'</div>';
     if(S.isAdmin) html+='<button onclick="evBearbeiten(\''+ev.id+'\')" style="background:none;border:1px solid rgba(180,100,30,.15);border-radius:7px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;color:rgba(100,55,10,.5);margin-bottom:12px">✏️ Bearbeiten</button>';
     html+='<div style="font-size:11px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:rgba(100,55,10,.45);margin-bottom:8px">Eingetragen ('+evSh.length+')</div>';
-    // Eingetragene Mitglieder anzeigen
     if(evSh.length===0){
       html+='<div style="font-size:13px;color:rgba(100,55,10,.45);margin-bottom:10px">Noch niemand eingetragen</div>';
     } else {
@@ -461,7 +487,6 @@ function tagOeffnen(key){
     html+='</div>';
   }
 
-  // Abschnitt für normalen Betrieb (immer sichtbar)
   var ohneEv=sh.filter(function(x){return !x.evId||x.evId===''});
   html+='<div style="background:rgba(46,125,82,.06);border:1px solid rgba(46,125,82,.2);border-radius:12px;padding:14px;margin-bottom:12px">';
   html+='<div style="font-size:15px;font-weight:800;margin-bottom:3px">🏛️ Museumsbetrieb</div>';
@@ -568,17 +593,6 @@ function eintragenMehrfach(dVon,dBis,evId,name,von,bis){
   if(anzahl>1)setTimeout(function(){alert('✅ '+anzahl+' Tage eingetragen!');},300);
 }
 
-function eintragen(key,evId,name,von,bis){
-  var mb=getMember(name);
-  if(!S.eintraege[key]) S.eintraege[key]=[];
-  // Alten Eintrag für selbe Person+Event entfernen
-  S.eintraege[key]=S.eintraege[key].filter(function(x){return !(x.name===name&&(x.evId||'')===(evId||''));});
-  S.eintraege[key].push({name:name,color:mb.color,von:von,bis:bis,evId:evId||''});
-  lokal();
-  hoch();
-  tagOeffnen(key); // Modal aktualisieren
-}
-
 function austragen(key,name,evId){
   if(!S.eintraege[key])return;
   S.eintraege[key]=S.eintraege[key].filter(function(x){return !(x.name===name&&(x.evId||'')===(evId||''));});
@@ -629,7 +643,6 @@ function neueVeranstaltungAmTag(key){
     var b=document.getElementById('evB').value;
     var be=document.getElementById('evBe').value.trim();
     if(!t||!d){alert('Bitte Titel und Datum angeben!');return;}
-    // Erstelle einen Eintrag pro Tag im Bereich
     var start=new Date(d);
     var ende=new Date(dBis);
     if(ende<start){alert('Bis-Datum muss nach Von-Datum liegen!');return;}
@@ -747,7 +760,7 @@ function geburtstagDel(i){
   S.birthdays.splice(i,1);lokal();hoch();zeige();
 }
 
-// ─── TEAM ─────────────────────────────────────────
+// ─── TEAM & BACKUP ────────────────────────────────
 function zeigeTeam(){
   var chips='';
   for(var i=0;i<S.members.length;i++){
@@ -769,7 +782,13 @@ function zeigeTeam(){
     '<div class="chip-list">'+chips+'</div>'+
     '<div class="add-row"><input id="nmI" type="text" placeholder="Name hinzufügen …"/><button onclick="memberAdd()">+</button></div>'+
     '</div>'+
-    '<div class="card"><div class="card-lbl">Statistik</div>'+(stats||'<div class="empty">Keine Mitglieder</div>')+'</div>';
+    '<div class="card"><div class="card-lbl">Statistik</div>'+(stats||'<div class="empty">Keine Mitglieder</div>')+'</div>'+
+    '<div class="card"><div class="card-lbl">Datensicherung (Backup)</div>'+
+    '<p style="font-size:12px;color:rgba(100,55,10,.6);margin-bottom:10px;line-height:1.4">Sichert alle Termine, Mitglieder und Geburtstage als Datei auf deinem Gerät.</p>'+
+    '<button class="btn-gh" onclick="backupExport()">💾 Backup-Datei herunterladen</button>'+
+    '<button class="btn-gh" onclick="document.getElementById(\'impFile\').click()">📂 Backup-Datei wiederherstellen</button>'+
+    '<input type="file" id="impFile" accept=".json" style="display:none" onchange="backupImport(event)"/>'+
+    '</div>';
 }
 function memberAdd(){
   var n=document.getElementById('nmI').value.trim();
@@ -787,25 +806,52 @@ function getMember(name){
   return S.members.find(function(m){return m.name===name;})||{color:'#888'};
 }
 
+// ─── BACKUP EXPORT / IMPORT ───────────────────────
+function backupExport(){
+  var data=JSON.stringify({events:S.events,eintraege:S.eintraege,members:S.members,birthdays:S.birthdays},null,2);
+  var blob=new Blob([data],{type:'application/json'});
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='enduro-kalender-backup-'+heute()+'.json';
+  a.click();
+}
+function backupImport(ev){
+  var file=ev.target.files[0];
+  if(!file)return;
+  var reader=new FileReader();
+  reader.onload=function(e){
+    try{
+      var d=JSON.parse(e.target.result);
+      if(d.events) S.events=d.events;
+      if(d.eintraege) S.eintraege=d.eintraege;
+      if(d.members) S.members=d.members;
+      if(d.birthdays) S.birthdays=d.birthdays;
+      lokal();
+      hoch();
+      zeige();
+      alert('✅ Backup erfolgreich wiederhergestellt!');
+    }catch(err){
+      alert('Fehler: Die Datei ist kein gültiges Backup.');
+    }
+  };
+  reader.readAsText(file);
+}
+
 // ─── NAVIGATION ───────────────────────────────────
 function ST(t){S.tab=t;zeige();}
 function PM(){var d=new Date(S.jahr,S.monat-1);S.jahr=d.getFullYear();S.monat=d.getMonth();zeige();}
 function NM(){var d=new Date(S.jahr,S.monat+1);S.jahr=d.getFullYear();S.monat=d.getMonth();zeige();}
 function VBM(){var d=new Date(S.bjahr,S.bmonat-1);S.bjahr=d.getFullYear();S.bmonat=d.getMonth();zeige();}
 function NBM(){var d=new Date(S.bjahr,S.bmonat+1);S.bjahr=d.getFullYear();S.bmonat=d.getMonth();zeige();}
-function syncNeu(){runter().then(function(){zeige();});}
+function syncNeu(){runter();}
 
-// ─── ECHTZEIT-SYNC (alle 4 Sek) ──────────────────
-var _letzteAenderung=0;
-setInterval(function(){
-  var ok=localStorage.getItem('pin_ok')==='1'&&Date.now()-parseInt(localStorage.getItem('pin_ts')||'0')<86400000;
-  if(!ok)return;
-  // Nicht synchen wenn gerade eine Änderung war (Schutz vor Überschreiben)
-  if(Date.now()-_letzteAenderung<3000)return;
-  // Nicht synchen wenn Modal offen (lokale Eingabe läuft)
-  if(document.getElementById('modal').style.display!=='none')return;
-  runter().then(function(){zeige();});
-},4000);
+// Synchronisiere nur wenn Tab wieder aktiv wird (spart 99% der API-Anfragen)
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='visible'){
+    var ok=localStorage.getItem('pin_ok')==='1'&&Date.now()-parseInt(localStorage.getItem('pin_ts')||'0')<86400000;
+    if(ok && document.getElementById('modal').style.display==='none') runter();
+  }
+});
 
 if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(function(){});}
 </script>
